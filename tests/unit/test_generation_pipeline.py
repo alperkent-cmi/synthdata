@@ -376,3 +376,10 @@ def test_best_params_from_a_file_are_held_to_the_listed_range(
         {"n_iter": 150},
         {"n_iter": 150, "lr": 0.001},
     ]
+
+    # A file that differs from the untuned settings only by its length is still
+    # fitted, so that the report does not lose the tuned model without a word.
+    fit.reset_mock()
+    cfg.generation.output_dir = str(tmp_path / "other")
+    path.write_text(json.dumps({"synthcity": {"ctgan": {"n_iter": 900}}}))
+    assert "ctgan_hpo__rep1" in run_generation(cfg, dataset)

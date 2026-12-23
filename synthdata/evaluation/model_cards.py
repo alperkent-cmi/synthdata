@@ -137,8 +137,8 @@ def _hyperparameters(
 ) -> tuple[str, dict | None]:
     """How the model's settings were chosen, and the tuned settings when there are any.
 
-    A training length above the model's ``epoch_ranges`` top is given as the
-    top, as it was fitted (best params from a file made with another range).
+    The settings are those of the best-params file. One above the model's
+    ``epoch_ranges`` top is pointed out, because the fit did not use it.
     """
     if not model.endswith("_hpo"):
         return (
@@ -156,9 +156,15 @@ def _hyperparameters(
                     "the screens, so it repeats the untuned model",
                     None,
                 )
+            how = "tuned by the hyperparameter search (best trial below)"
             top = (epoch_ranges or {}).get(base, (None, float("inf")))[1]
-            fitted = {k: min(v, top) if k in _LENGTH_SETTINGS else v for k, v in params.items()}
-            return "tuned by the hyperparameter search (best trial below)", fitted
+            for key in _LENGTH_SETTINGS:
+                if params.get(key, 0) > top:
+                    how += (
+                        f"; its {key} is above the {top} that generation.hpo.epoch_ranges "
+                        f"allows, so datasets made since version 0.57.0 were trained for {top}"
+                    )
+            return how, params
     return "tuned; the search result is not in the best-params file", None
 
 

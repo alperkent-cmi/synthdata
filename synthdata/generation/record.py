@@ -180,6 +180,7 @@ def unit_settings(cfg: Config, unit: str) -> dict:
 
     gen = cfg.generation
     searched = False
+    search_only = {}
     if unit in gen.synthcity.names and gen.synthcity.enabled:
         from synthdata.generation import synthcity_backend as sc
 
@@ -192,10 +193,18 @@ def unit_settings(cfg: Config, unit: str) -> dict:
         if unit in sc.LENGTH_PARAMS or not (listed or unit in sc.EPOCH_RANGE_DEFAULTS):
             try:
                 capped = sc.untuned_params(unit, gen.hpo)
-            except Exception:  # noqa: BLE001 - a plugin that does not load fails in its own fit
-                capped = {}
-            if capped or listed:
+            except Exception as exc:  # noqa: BLE001 - it fails again, and is reported, in its own fit
+                logger.warning(
+                    "[%s] its training limit is unknown: the plugin did not load (%s)",
+                    unit,
+                    type(exc).__name__,
+                )
+                capped = None
+            if capped or capped is None:
                 model["untuned_length"] = capped
+            elif listed:
+                # The untuned fit is as before; the search now uses the entry.
+                search_only["untuned_length"] = capped
         searched = True
     elif unit.startswith("tabpfn_"):
         model = {"family": "tabpfn", "model_version": gen.tabpfn.model_version}
@@ -239,7 +248,8 @@ def unit_settings(cfg: Config, unit: str) -> dict:
     else:
         raise ValueError(f"unknown generation unit {unit!r}")
     searched = searched and gen.hpo.enabled and hpo_mod.model_budget(gen.hpo, unit)[0] > 0
-    return _plain({"model": model, "search": _search_settings(cfg, unit) if searched else None})
+    search = _search_settings(cfg, unit) | search_only if searched else None
+    return _plain({"model": model, "search": search})
 
 
 def _flat(value, prefix: str = "") -> dict:
@@ -263,6 +273,26 @@ def _differences(label: str, stored, current) -> list[str]:
         for key in sorted(set(old) | set(new))
         if old.get(key, _ABSENT) != new.get(key, _ABSENT)
     ]
+
+
+def _settle_unknown_length(stored: dict, current: dict) -> dict:
+    """``stored`` model settings, comparable with ``current`` when one training limit is unknown.
+
+    None stands for a plugin that did not load. Such a run makes no dataset of
+    the model, so it must neither stop the other models nor overwrite what the
+    record says about datasets made earlier: ``current`` takes the stored
+    limit (or its absence).
+    """
+    key = "untuned_length"
+    if current.get(key, _ABSENT) is None:
+        current.pop(key)
+        if key in stored:
+            current[key] = stored[key]
+    elif stored.get(key, _ABSENT) is None:
+        return {k: v for k, v in stored.items() if k != key} | (
+            {key: current[key]} if key in current else {}
+        )
+    return stored
 
 
 def _data_differences(stored: dict, current: dict, keys=None) -> list[str]:
@@ -358,7 +388,8 @@ def check_and_record(cfg: Config, dataset: Dataset, output_dir, units: list[str]
                 stored = record["units"].get(unit)
                 if stored is None:
                     continue
-                changed += _differences(f"{unit}.model", stored["model"], settings["model"])
+                stored_model = _settle_unknown_length(stored["model"], settings["model"])
+                changed += _differences(f"{unit}.model", stored_model, settings["model"])
                 if stored["search"] is not None and settings["search"] is not None:
                     changed += _differences(f"{unit}.search", stored["search"], settings["search"])
             if changed:

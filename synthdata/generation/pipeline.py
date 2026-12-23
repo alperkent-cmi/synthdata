@@ -841,9 +841,7 @@ def run_generation(
                     # No feasible trial ({}): fit the untuned model's params, so the
                     # fallback keeps the capped training length instead of the
                     # library default (RTVAE diverged at 1000 epochs on LORIS).
-                    tuned = sc.cap_length(
-                        name, dict(best_params.get("synthcity", name)), gen_cfg.hpo
-                    )
+                    tuned = dict(best_params.get("synthcity", name))
                     params = tuned or sc.untuned_params(name, gen_cfg.hpo)
 
                     # Decided before the training-length override below: with it
@@ -853,6 +851,10 @@ def run_generation(
                     if not tuned or params == sc.untuned_params(name, gen_cfg.hpo):
                         _skip_untuned_repeat(name)
                         continue
+                    # After that decision: params from a file that only the limit
+                    # makes equal to the untuned ones are fitted all the same,
+                    # because evaluation knows a fallback by its empty entry.
+                    params = sc.cap_length(name, params, gen_cfg.hpo)
 
                     override = gen_cfg.hpo.final_n_iter_override
                     if override and sc.plugin_accepts(name, "n_iter"):

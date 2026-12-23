@@ -974,8 +974,13 @@ def test_an_arf_entry_that_did_nothing_before_now_changes_the_fingerprint(make_c
     cfg = make_config()
     cfg.generation.synthcity.names = ["arf"]
     cfg.generation.hpo.epoch_ranges = {"arf": [1, 20, 1]}
-    # Also when the library default (10 rounds) is under the top: the search differs.
-    assert record.unit_settings(cfg, "arf")["model"]["untuned_length"] == {}
+    # The library default (10 rounds) is under the top, so only the search differs.
+    cfg.generation.hpo.enabled = True
+    settings = record.unit_settings(cfg, "arf")
+    assert "untuned_length" not in settings["model"]
+    assert settings["search"]["untuned_length"] == {}
+    cfg.generation.hpo.enabled = False
+    assert record.unit_settings(cfg, "arf")["search"] is None
 
 
 def test_a_plugin_that_does_not_load_is_left_to_its_own_fit(make_config, mocker):
@@ -984,10 +989,26 @@ def test_a_plugin_that_does_not_load_is_left_to_its_own_fit(make_config, mocker)
     mocker.patch(
         "synthdata.generation.synthcity_backend.get_plugin_class", side_effect=ValueError("no")
     )
-    assert record.unit_settings(cfg, "tvae")["model"] == {
-        "family": "synthcity",
-        "epoch_range": None,
-    }
+    assert record.unit_settings(cfg, "tvae")["model"]["untuned_length"] is None
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "stale"),
+    [
+        ({}, {"untuned_length": {"n_iter": 500}}, True),  # sets from before the limit
+        ({}, {"untuned_length": None}, False),
+        ({"untuned_length": {"n_iter": 500}}, {"untuned_length": None}, False),
+        ({"untuned_length": None}, {"untuned_length": {"n_iter": 500}}, False),
+        ({"untuned_length": None}, {}, False),
+    ],
+)
+def test_an_unknown_training_limit_stops_nothing_and_forgets_nothing(before, now, stale):
+    stored = record._settle_unknown_length(before, now)
+    assert bool(record._differences("tvae.model", stored, now)) == stale
+    if before and before["untuned_length"]:
+        assert now == before
+    if before == {} and not stale:
+        assert now == {}  # still told apart from a set made with the limit
 
 
 def test_a_tabpfgen_limit_is_recorded_only_where_it_shortens_the_untuned_fit(make_config):
